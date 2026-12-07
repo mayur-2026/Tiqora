@@ -66,7 +66,13 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        raw_origins = [*self.CORS_ORIGINS.split(","), self.FRONTEND_URL]
+        origins: list[str] = []
+        for origin in raw_origins:
+            cleaned = origin.strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+        return origins
 
 
 @lru_cache
