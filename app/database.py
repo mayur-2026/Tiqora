@@ -8,7 +8,7 @@ settings = get_settings()
 if settings.DATABASE_URL.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
 elif settings.DATABASE_URL.startswith("postgresql+psycopg"):
-    connect_args = {"prepare_threshold": None}
+    connect_args = {"prepare_threshold": None, "connect_timeout": 10}
 else:
     connect_args = {}
 

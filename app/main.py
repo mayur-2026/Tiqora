@@ -12,13 +12,18 @@ from app.services.inventory import expire_stale_holds
 settings = get_settings()
 
 
+def _run_hold_cleanup_once() -> None:
+    with SessionLocal() as db:
+        expired_count = expire_stale_holds(db)
+        if expired_count:
+            db.commit()
+
+
 async def _hold_cleanup_loop() -> None:
+    await asyncio.sleep(2)
     while True:
         try:
-            with SessionLocal() as db:
-                expired_count = expire_stale_holds(db)
-                if expired_count:
-                    db.commit()
+            await asyncio.to_thread(_run_hold_cleanup_once)
         except Exception as exc:
             print(f"[Tiqora Hold Cleanup] error: {exc}")
         await asyncio.sleep(60)
@@ -51,6 +56,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.api_route("/", methods=["GET", "HEAD"])
+def root() -> dict:
+    return {"status": "ok", "app": settings.APP_NAME, "health": "/health", "docs": "/docs"}
 
 
 @app.get("/health")

@@ -1,7 +1,9 @@
 import hashlib
 import hmac
 import json
+import re
 import uuid
+from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
@@ -22,6 +24,20 @@ from app.services.serializers import to_booking_out
 
 router = APIRouter(prefix="/payments", tags=["payments"])
 settings = get_settings()
+_LOCAL_ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$")
+
+
+def _resolve_frontend_base(request: Request) -> str:
+    raw_origin = request.headers.get("origin") or request.headers.get("referer") or ""
+    if raw_origin:
+        parsed = urlparse(raw_origin)
+        if parsed.scheme and parsed.netloc:
+            candidate = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+            if candidate in settings.cors_origin_list or (
+                settings.APP_ENV != "production" and _LOCAL_ORIGIN_RE.match(candidate)
+            ):
+                return candidate
+    return settings.FRONTEND_URL.rstrip("/")
 
 
 def _verify_stripe_signature(raw_body: bytes, sig_header: str, secret: str) -> bool:
@@ -45,6 +61,7 @@ def _verify_stripe_signature(raw_body: bytes, sig_header: str, secret: str) -> b
 @router.post("/create-session", response_model=StripeSessionOut)
 def create_stripe_checkout_session(
     payload: CreateOrderIn,
+    request: Request,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> StripeSessionOut:
@@ -66,7 +83,7 @@ def create_stripe_checkout_session(
     amount_cents = int(hold.price["total"]) * 100
     booking_uuid = uuid.uuid4()
 
-    frontend_base = settings.FRONTEND_URL.rstrip("/")
+    frontend_base = _resolve_frontend_base(request)
     success_url = (
         f"{frontend_base}/checkout/{hold.id}"
         f"?stripe_status=success&booking_id={booking_uuid}&session_id={{CHECKOUT_SESSION_ID}}"
