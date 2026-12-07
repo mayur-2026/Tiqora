@@ -26,6 +26,17 @@ ADMIN_REFRESH_COOKIE = "tiqora_admin_refresh_token"
 CUSTOMER_REFRESH_COOKIE = "tiqora_refresh_token"
 
 
+def _cookie_security_kwargs() -> dict:
+    cross_site_https = (
+        settings.APP_ENV == "production" or settings.FRONTEND_URL.startswith("https://")
+    )
+    return {
+        "httponly": True,
+        "samesite": "none" if cross_site_https else "lax",
+        "secure": cross_site_https,
+    }
+
+
 def _set_refresh_cookie(
     response: Response, user: User, cookie_name: str = CUSTOMER_REFRESH_COOKIE
 ) -> None:
@@ -33,10 +44,8 @@ def _set_refresh_cookie(
     response.set_cookie(
         key=cookie_name,
         value=refresh_token,
-        httponly=True,
-        samesite="lax",
-        secure=settings.APP_ENV == "production",
         max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+        **_cookie_security_kwargs(),
     )
 
 
@@ -117,7 +126,7 @@ def refresh_token(request: Request, db: Session = Depends(get_db)) -> dict:
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(response: Response) -> None:
-    response.delete_cookie(CUSTOMER_REFRESH_COOKIE)
+    response.delete_cookie(CUSTOMER_REFRESH_COOKIE, **_cookie_security_kwargs())
 
 
 # --- Isolated Admin Portal Auth (/admin) ---
@@ -196,4 +205,4 @@ def admin_refresh_token(request: Request, db: Session = Depends(get_db)) -> dict
 
 @admin_auth_router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def admin_logout(response: Response) -> None:
-    response.delete_cookie(ADMIN_REFRESH_COOKIE)
+    response.delete_cookie(ADMIN_REFRESH_COOKIE, **_cookie_security_kwargs())
