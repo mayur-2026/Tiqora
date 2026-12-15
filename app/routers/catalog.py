@@ -41,17 +41,23 @@ def list_events(
     rows = db.scalars(stmt).all()
     if search:
         q = search.strip().lower()
-        rows = [
-            e
-            for e in rows
-            if q in e.title.lower()
-            or q in e.description.lower()
-            or q in e.city.lower()
-            or q in e.category_label.lower()
-            or q in e.format.lower()
-            or any(q in v.lower() for v in (e.venue_names or []))
-            or any(q in a.lower() for a in (e.artists or []))
-        ]
+        tokens = [tok for tok in q.split() if tok]
+        filtered = []
+        for e in rows:
+            haystack = " ".join(
+                [
+                    e.title.lower(),
+                    e.description.lower(),
+                    e.city.lower(),
+                    e.category_label.lower(),
+                    e.format.lower(),
+                    " ".join(v.lower() for v in (e.venue_names or [])),
+                    " ".join(a.lower() for a in (e.artists or [])),
+                ]
+            )
+            if q in haystack or (tokens and all(tok in haystack for tok in tokens)):
+                filtered.append(e)
+        rows = filtered
     return [to_event_out(e) for e in rows]
 
 
