@@ -86,6 +86,9 @@ def _create_customer_headers(
 
 def test_health_and_admin_guard(client, test_db):
     assert client.get("/health").status_code == 200
+    zivva_res = client.get("/.well-known/zivva.json")
+    assert zivva_res.status_code == 200
+    assert zivva_res.json()["site_id"] == "site_EQwfdApqmi_TLkVl"
     cust_headers, _ = _create_customer_headers(client, test_db)
     assert client.get("/api/v1/auth/me", headers=cust_headers).status_code == 200
     assert client.get("/api/v1/admin/dashboard", headers=cust_headers).status_code == 403
