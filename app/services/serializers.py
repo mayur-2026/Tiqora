@@ -1,3 +1,4 @@
+from datetime import timezone
 from app.models.booking import Booking, Hold
 from app.models.event import Event
 from app.models.show import Show, ShowSeat, TicketType
@@ -114,7 +115,11 @@ def to_hold_out(hold: Hold) -> HoldOut:
         venueId=str(hold.venue_id),
         selection=HoldSelectionSchema(**hold.selection),
         status=hold.status,
-        expiresAt=hold.expires_at.isoformat(),
+        expiresAt=(
+            hold.expires_at.replace(tzinfo=timezone.utc)
+            if hold.expires_at.tzinfo is None
+            else hold.expires_at.astimezone(timezone.utc)
+        ).isoformat(),
         price=PriceBreakdownOut(**hold.price),
         demo=False,
     )
@@ -138,12 +143,18 @@ def to_booking_out(booking: Booking) -> BookingOut:
         seatLabels=list(booking.seat_labels or []),
         ticketLines=[TicketLineOut(**line) for line in (booking.ticket_lines or [])],
         price=PriceBreakdownOut(**booking.price),
+        total_cents=int(booking.total_amount) * 100,
+        currency="USD",
         status=booking.status,
         paymentStatus=booking.payment_status,
         tickets=[
             TicketOut(id=str(t.id), qrToken=t.qr_token, label=t.label, status=t.status)
             for t in booking.tickets
         ],
-        createdAt=booking.created_at.isoformat(),
+        createdAt=(
+            booking.created_at.replace(tzinfo=timezone.utc)
+            if booking.created_at.tzinfo is None
+            else booking.created_at.astimezone(timezone.utc)
+        ).isoformat(),
         demo=False,
     )

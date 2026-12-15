@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -257,3 +258,51 @@ def require_admin(user: User = Depends(get_current_user)) -> User:
     if user.role not in {"ADMIN", "SUPER_ADMIN"}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
     return user
+
+
+def _extract_partner_key(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = None,
+) -> str | None:
+    x_api_key = request.headers.get("X-API-Key")
+    if x_api_key and x_api_key.strip():
+        return x_api_key.strip()
+    if credentials and credentials.credentials and credentials.credentials.strip():
+        return credentials.credentials.strip()
+    auth = request.headers.get("Authorization") or ""
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+        if token:
+            return token
+    return None
+
+
+def is_valid_partner_request(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = None,
+) -> bool:
+    configured = settings.partner_api_keys
+    raw_key = _extract_partner_key(request, credentials)
+    if not configured or not raw_key:
+        return False
+    return any(hmac.compare_digest(raw_key, expected) for expected in configured)
+
+
+def require_partner_api_key(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> str:
+    if not settings.partner_api_keys:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Partner API key is not configured on the backend.",
+        )
+    raw_key = _extract_partner_key(request, credentials)
+    if not raw_key or not any(
+        hmac.compare_digest(raw_key, expected) for expected in settings.partner_api_keys
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing partner API key.",
+        )
+    return raw_key

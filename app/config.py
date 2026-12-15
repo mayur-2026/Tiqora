@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     ADMIN_SIGNUP_CODE: str = ""
+    PARTNER_API_KEY: str = ""
 
     OTP_EXPIRE_MINUTES: int = 5
     OTP_LENGTH: int = 6
@@ -73,6 +74,10 @@ class Settings(BaseSettings):
             if cleaned and cleaned not in origins:
                 origins.append(cleaned)
         return origins
+
+    @property
+    def partner_api_keys(self) -> list[str]:
+        return [k.strip() for k in self.PARTNER_API_KEY.split(",") if k.strip()]
 
 
 @lru_cache

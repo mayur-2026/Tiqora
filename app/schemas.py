@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class UserProfileOut(BaseModel):
@@ -217,6 +217,8 @@ class BookingOut(BaseModel):
     seatLabels: list[str]
     ticketLines: list[TicketLineOut]
     price: PriceBreakdownOut
+    total_cents: int = 0
+    currency: str = "USD"
     status: str
     paymentStatus: str
     tickets: list[TicketOut]
@@ -240,6 +242,39 @@ class StripeSessionOut(BaseModel):
 class PaymentVerifyIn(BaseModel):
     bookingId: str
     sessionId: str
+
+
+class PartnerBookingConfirmIn(BaseModel):
+    holdId: str | None = None
+    showId: str | None = None
+    eventId: str | None = None
+    selection: HoldSelectionSchema | None = None
+    quantity: int = Field(default=1, ge=1, le=10)
+    idempotencyKey: str | None = None
+    customerEmail: str | None = None
+    paymentReference: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_aliases(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        normalized = dict(data)
+        alias_map = {
+            "holdId": ("hold_id", "quoteId", "quote_id"),
+            "showId": ("show_id",),
+            "eventId": ("event_id",),
+            "idempotencyKey": ("idempotency_key",),
+            "customerEmail": ("customer_email",),
+            "paymentReference": ("payment_reference",),
+        }
+        for canonical, aliases in alias_map.items():
+            if not normalized.get(canonical):
+                for alias in aliases:
+                    if normalized.get(alias):
+                        normalized[canonical] = normalized[alias]
+                        break
+        return normalized
 
 
 class QrValidateIn(BaseModel):

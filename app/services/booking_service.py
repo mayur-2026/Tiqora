@@ -1,3 +1,4 @@
+import hashlib
 import secrets
 import uuid
 from fastapi import HTTPException, status
@@ -9,8 +10,9 @@ from app.models.event import Event
 from app.models.show import Show, ShowSeat, TicketType
 from app.models.user import User
 from app.models.venue import Venue
+from app.schemas import HoldSelectionSchema, PartnerBookingConfirmIn
 from app.services.email_service import send_booking_confirmation_email
-from app.services.inventory import get_valid_hold
+from app.services.inventory import create_hold_atomic, expire_stale_holds, get_valid_hold
 
 settings = get_settings()
 
@@ -226,3 +228,133 @@ def cancel_and_refund_booking(db: Session, booking: Booking) -> Booking:
     db.commit()
     db.refresh(booking)
     return booking
+
+
+def _get_or_create_partner_user(db: Session, customer_email: str | None) -> User:
+    email = (customer_email or "partner@zivva.ai").strip().lower()
+    user = db.scalar(select(User).where(User.email == email, User.role == "CUSTOMER"))
+    if user:
+        return user
+    display_name = "Zivva Partner" if email == "partner@zivva.ai" else email.split("@")[0]
+    user = User(
+        display_name=display_name,
+        email=email,
+        phone=None,
+        role="CUSTOMER",
+        is_verified=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def _auto_select_for_show(db: Session, show: Show, quantity: int) -> HoldSelectionSchema | None:
+    expire_stale_holds(db, show_id=show.id)
+    if show.inventory_model == "assigned":
+        seats = db.scalars(
+            select(ShowSeat).where(ShowSeat.show_id == show.id, ShowSeat.status == "AVAILABLE")
+        ).all()
+        sorted_seats = sorted(seats, key=lambda s: (s.row, s.number))
+        if len(sorted_seats) < quantity:
+            return None
+        return HoldSelectionSchema(
+            seatIds=[s.seat_code for s in sorted_seats[:quantity]], quantities={}
+        )
+
+    for tt in show.ticket_types:
+        available = tt.total_quantity - tt.sold_quantity - tt.held_quantity
+        if available >= quantity and tt.per_customer_limit >= quantity:
+            return HoldSelectionSchema(seatIds=[], quantities={str(tt.id): quantity})
+    return None
+
+
+def confirm_partner_booking(
+    db: Session,
+    payload: PartnerBookingConfirmIn,
+    idempotency_key: str | None = None,
+) -> Booking:
+    effective_idem = (idempotency_key or payload.idempotencyKey or "").strip()
+    if effective_idem:
+        digest = hashlib.sha256(effective_idem.encode("utf-8")).hexdigest()[:24]
+        payment_id = f"zivva_{digest}"
+        existing = db.scalar(select(Booking).where(Booking.payment_id == payment_id))
+        if existing:
+            return existing
+    else:
+        ref = (payload.paymentReference or "").strip()
+        payment_id = ref[:64] if ref else f"zivva_{secrets.token_hex(10)}"
+
+    partner_user = _get_or_create_partner_user(db, payload.customerEmail)
+
+    if payload.holdId:
+        try:
+            hold_uuid = uuid.UUID(payload.holdId)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid hold ID"
+            ) from exc
+        hold = get_valid_hold(db, hold_uuid)
+        if hold.status != "ACTIVE":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Hold is {hold.status} and cannot be confirmed.",
+            )
+    elif payload.showId:
+        try:
+            show_uuid = uuid.UUID(payload.showId)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid show ID"
+            ) from exc
+        show = db.get(Show, show_uuid)
+        if not show or show.status != "published":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Published show not found"
+            )
+        selection = payload.selection or _auto_select_for_show(db, show, payload.quantity)
+        if not selection:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Not enough tickets available"
+            )
+        hold = create_hold_atomic(db, show.id, selection, partner_user.id)
+    elif payload.eventId:
+        try:
+            event_uuid = uuid.UUID(payload.eventId)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid event ID"
+            ) from exc
+        shows = db.scalars(
+            select(Show)
+            .where(Show.event_id == event_uuid, Show.status == "published")
+            .order_by(Show.date.asc(), Show.start_time.asc())
+        ).all()
+        if not shows:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="No published shows found for event"
+            )
+        chosen_show: Show | None = None
+        chosen_selection: HoldSelectionSchema | None = None
+        for show in shows:
+            candidate = payload.selection or _auto_select_for_show(db, show, payload.quantity)
+            if candidate:
+                chosen_show = show
+                chosen_selection = candidate
+                break
+        if not chosen_show or not chosen_selection:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Not enough tickets available"
+            )
+        hold = create_hold_atomic(db, chosen_show.id, chosen_selection, partner_user.id)
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Provide holdId (quote_id), showId, or eventId to confirm a booking.",
+        )
+
+    session_ref = f"partner_{payment_id}_{uuid.uuid4().hex[:8]}"
+    booking = create_pending_booking_for_hold(
+        db, hold, partner_user, stripe_session_id=session_ref, booking_id=uuid.uuid4()
+    )
+    return finalize_booking_from_payment(db, booking, payment_id)

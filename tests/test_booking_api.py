@@ -443,3 +443,97 @@ def test_expired_hold_cleanup_worker(client, test_db):
 
     refreshed_tt = client.get(f"/api/v1/shows/{show['id']}/ticket-types").json()[0]
     assert refreshed_tt["heldQuantity"] == 0
+
+
+def test_partner_booking_confirm_and_status(client, test_db, monkeypatch):
+    from app.services import security as security_service
+
+    monkeypatch.setattr(security_service.settings, "PARTNER_API_KEY", "zva_test_partner_key")
+
+    admin_headers = _create_admin_headers(client, test_db)
+    v_res = client.post(
+        "/api/v1/admin/venues",
+        headers=admin_headers,
+        json={"name": "Lincoln Center", "city": "New York", "capacity": 20},
+    )
+    e_res = client.post(
+        "/api/v1/admin/events",
+        headers=admin_headers,
+        json={"title": "Brooklyn Indie Live", "category": "concerts", "city": "New York", "status": "published"},
+    )
+    event_id = e_res.json()["id"]
+    s_res = client.post(
+        "/api/v1/admin/shows",
+        headers=admin_headers,
+        json={
+            "eventId": event_id,
+            "venueId": v_res.json()["id"],
+            "date": "2026-12-20",
+            "startTime": "19:30",
+            "endTime": "22:00",
+            "inventoryModel": "general",
+            "status": "published",
+            "ticketTypes": [{"name": "GA", "price": 50, "totalQuantity": 10}],
+        },
+    )
+    show = s_res.json()
+    tt_id = show["ticketTypes"][0]["id"]
+
+    # Missing or invalid API key is rejected
+    assert client.post("/api/v1/bookings/confirm", json={"eventId": event_id}).status_code == 401
+    assert (
+        client.post(
+            "/api/v1/bookings/confirm",
+            headers={"X-API-Key": "wrong-key"},
+            json={"eventId": event_id},
+        ).status_code
+        == 401
+    )
+
+    # 1. Two-step confirm via holdId + Idempotency-Key (using Bearer auth)
+    hold = client.post(
+        "/api/v1/holds",
+        json={"showId": show["id"], "selection": {"seatIds": [], "quantities": {tt_id: 2}}},
+    ).json()
+    confirm_res = client.post(
+        "/api/v1/bookings/confirm",
+        headers={"Authorization": "Bearer zva_test_partner_key", "Idempotency-Key": "zivva-idem-1"},
+        json={"holdId": hold["id"]},
+    )
+    assert confirm_res.status_code == 201
+    booking = confirm_res.json()
+    assert booking["status"] == "confirmed"
+    assert booking["paymentStatus"] == "paid"
+    assert booking["total_cents"] == booking["price"]["total"] * 100
+    assert len(booking["tickets"]) == 2
+
+    # Idempotent replay returns identical booking without deducting extra tickets
+    replay = client.post(
+        "/api/v1/bookings/confirm",
+        headers={"X-API-Key": "zva_test_partner_key", "Idempotency-Key": "zivva-idem-1"},
+        json={"holdId": hold["id"]},
+    )
+    assert replay.status_code == 201
+    assert replay.json()["id"] == booking["id"]
+
+    # Partner can also fetch booking status via X-API-Key
+    status_res = client.get(
+        f"/api/v1/bookings/{booking['id']}",
+        headers={"X-API-Key": "zva_test_partner_key"},
+    )
+    assert status_res.status_code == 200
+    assert status_res.json()["reference"] == booking["reference"]
+
+    # 2. Direct single-call confirm by eventId + quantity
+    direct_res = client.post(
+        "/api/v1/bookings/confirm",
+        headers={"X-API-Key": "zva_test_partner_key", "Idempotency-Key": "zivva-idem-2"},
+        json={"eventId": event_id, "quantity": 1},
+    )
+    assert direct_res.status_code == 201
+    assert direct_res.json()["status"] == "confirmed"
+    assert len(direct_res.json()["tickets"]) == 1
+
+    tt_after = client.get(f"/api/v1/shows/{show['id']}/ticket-types").json()[0]
+    assert tt_after["soldQuantity"] == 3
+    assert tt_after["heldQuantity"] == 0
