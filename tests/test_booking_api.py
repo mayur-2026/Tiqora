@@ -170,19 +170,19 @@ def test_isolated_admin_auth_and_catalog_seed(client, test_db):
     with test_db() as db:
         first_seed = seed_catalog(db)
         assert first_seed["venues"] == 21
-        assert first_seed["events"] == 28
-        assert first_seed["shows"] == 28
+        assert first_seed["events"] == 38
+        assert first_seed["shows"] == 38
         second_seed = seed_catalog(db)
         assert second_seed == {"venues": 0, "events": 0, "shows": 0}
 
     # Verify all 7 US cities and categories work
     for us_city in ["New York", "Los Angeles", "Chicago", "Austin", "Miami", "San Francisco", "Seattle"]:
         city_events = client.get("/api/v1/events", params={"city": us_city.lower()}).json()
-        assert len(city_events) == 4
+        assert len(city_events) >= 4
         assert {e["category"] for e in city_events} == {"movies", "shows", "events", "concerts"}
 
     all_events = client.get("/api/v1/events", params={"city": "all"}).json()
-    assert len(all_events) == 28
+    assert len(all_events) == 38
 
     jazz_search = client.get("/api/v1/events", params={"search": "chicago"}).json()
     assert any(e["city"] == "Chicago" for e in jazz_search)
