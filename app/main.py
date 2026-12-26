@@ -72,8 +72,8 @@ def health(db: Session = Depends(get_db)) -> dict:
 @app.api_route("/.well-known/zivva.json", methods=["GET", "HEAD"])
 def zivva_ownership() -> dict:
     return {
-        "site_id": "site_rAvAzLx-BKRKWbOV",
-        "verification": "zvc_DTUoHSfk-__5FVLE_68vQhp2wVLkXQIL",
+        "site_id": "site_2fO76Hy1PR2N5MnT",
+        "verification": "zvc_ky2ucUPmeerbL-bAdhJsmjEtA9YEJF1o",
         "openapi": "https://tiqora-backend.onrender.com:443/openapi.json",
     }
 
