@@ -73,7 +73,7 @@ def health(db: Session = Depends(get_db)) -> dict:
 def zivva_ownership() -> dict:
     return {
         "site_id": "site_2fO76Hy1PR2N5MnT",
-        "verification": "zvc_ky2ucUPmeerbL-bAdhJsmjEtA9YEJF1o",
+        "verification": "zvc_JBUgMeZSfRcCznxopz6JsdqblHdjuWV-",
         "openapi": "https://tiqora-backend.onrender.com:443/openapi.json",
     }
 
