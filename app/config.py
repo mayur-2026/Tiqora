@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     ADMIN_SIGNUP_CODE: str = ""
     PARTNER_API_KEY: str = ""
+    ZIVVA_SITE_ID: str = "site_2fO76Hy1PR2N5MnT"
+    ZIVVA_VERIFICATION: str = "zvc_s6i-j52Es9zPN2q_jZY4yLG-TN-QRn-q"
 
     OTP_EXPIRE_MINUTES: int = 5
     OTP_LENGTH: int = 6
